@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Pokémon Card Value & Collection Tracker</title>
+  <link rel="icon" href="https://fav.farm/🔥" />
+  <!-- Minimal styling (Tailwind Play CDN) -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- Chart.js for insights -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <!-- localForage for photo blobs (IndexedDB) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/localforage/1.10.0/localforage.min.js" integrity="sha512-e4KpQf+v7oYbUL0T3lYQmI/yZzUCMm89nRdg1LrJ5c7Qx3O2ZTWl4L2p0kAUV7T8MgvxkuwhK1Q1lAAvz+LxXg==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <style>
+    .card { @apply rounded-2xl border bg-white shadow-sm; }
+    .btn { @apply inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium border; }
+    .btn-primary { @apply bg-black text-white border-black; }
+    .btn-outline { @apply bg-white text-black border-slate-300; }
+    .input { @apply w-full rounded-xl border border-slate-300 px-3 py-2 text-sm; }
+    .label { @apply block text-xs text-slate-500 mb-1; }
+    dialog::backdrop { background: rgb(15 23 42 / 0.4); }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900">
+  <div class="max-w-6xl mx-auto p-6 space-y-6">
+    <header class="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+      <h1 class="text-2xl font-bold">Pokémon Card Value & Collection Tracker</h1>
+      <div class="flex items-center gap-2">
+        <input id="apiKey" class="input w-80" placeholder="Pokémon TCG API Key (optional)" />
+        <button id="refreshBtn" class="btn btn-outline" title="Refresh all prices"><span class="i" data-lucide="refresh-cw"></span>Refresh</button>
+      </div>
+    </header>
+
+    <!-- Tabs -->
+    <div class="flex gap-2">
+      <button data-tab="search" class="btn btn-primary" id="tabSearch"><span class="i" data-lucide="search"></span>Search</button>
+      <button data-tab="collection" class="btn btn-outline" id="tabCollection"><span class="i" data-lucide="database"></span>Collection</button>
+      <button data-tab="insights" class="btn btn-outline" id="tabInsights"><span class="i" data-lucide="dollar-sign"></span>Insights</button>
+    </div>
+
+    <!-- Search panel -->
+    <section id="panel-search" class="space-y-4">
+      <div class="card p-4 space-y-3">
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div>
+            <label class="label">Card Name</label>
+            <input id="qName" class="input" placeholder="e.g., Charizard" />
+          </div>
+          <div>
+            <label class="label">Set Name</label>
+            <input id="qSet" class="input" placeholder="e.g., Base Set" />
+          </div>
+          <div>
+            <label class="label">Card Number</label>
+            <input id="qNumber" class="input" placeholder="e.g., 4/102" />
+          </div>
+        </div>
+        <div class="flex gap-2 items-center">
+          <button id="searchBtn" class="btn btn-primary"><span class="i" data-lucide="search"></span>Search</button>
+          <span id="searchErr" class="text-sm text-red-600"></span>
+        </div>
+        <div id="results" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+      </div>
+    </section>
+
+    <!-- Collection panel -->
+    <section id="panel-collection" class="hidden space-y-4">
+      <div class="card p-4">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="font-semibold">Your Collection <span id="colCount" class="text-slate-500"></span></h2>
+        </div>
+        <div id="collectionList" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+      </div>
+    </section>
+
+    <!-- Insights panel -->
+    <section id="panel-insights" class="hidden space-y-4">
+      <div class="card p-4 space-y-4">
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div class="rounded-2xl border p-4"><div class="text-xs text-slate-500">Total Quantity</div><div id="statQty" class="text-xl font-semibold">0</div></div>
+          <div class="rounded-2xl border p-4"><div class="text-xs text-slate-500">Total Cost</div><div id="statCost" class="text-xl font-semibold">$0</div></div>
+          <div class="rounded-2xl border p-4"><div class="text-xs text-slate-500">Estimated Value</div><div id="statValue" class="text-xl font-semibold">$0</div></div>
+        </div>
+        <div>
+          <h3 class="text-sm font-medium mb-2">Value by Set</h3>
+          <canvas id="setsChart" height="160"></canvas>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Add Dialog -->
+  <dialog id="addDialog" class="rounded-2xl p-0 w-[32rem] max-w-[95vw]">
+    <form method="dialog" class="p-4 space-y-3">
+      <h3 class="text-lg font-semibold">Add to your collection</h3>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="label">Quantity</label>
+          <input id="addQty" type="number" min="1" value="1" class="input" />
+        </div>
+        <div>
+          <label class="label">Purchase Price (each)</label>
+          <input id="addPrice" type="number" min="0" step="0.01" class="input" />
+        </div>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="label">Condition</label>
+          <select id="addCond" class="input">
+            <option>Mint</option>
+            <option selected>Near Mint</option>
+            <option>Lightly Played</option>
+            <option>Moderately Played</option>
+            <option>Heavily Played</option>
+            <option>Damaged</option>
+          </select>
+        </div>
+        <div>
+          <label class="label">Notes</label>
+          <input id="addNotes" class="input" placeholder="e.g., pulled from pack" />
+        </div>
+      </div>
+      <div class="space-y-2">
+        <label class="label">Photo (camera or upload)</label>
+        <div class="flex items-center gap-3">
+          <button id="pickPhotoBtn" type="button" class="btn btn-outline"><span class="i" data-lucide="camera"></span>Take/Upload Photo</button>
+          <input id="pickPhoto" type="file" accept="image/*" capture="environment" class="hidden" />
+          <img id="photoPreview" class="h-16 w-12 object-cover rounded-xl border hidden" alt="preview" />
+          <div id="photoPlaceholder" class="h-16 w-12 rounded-xl border grid place-items-center text-xs text-slate-500">No photo</div>
+        </div>
+        <p class="text-xs text-slate-500">Photos are saved locally in your browser (IndexedDB) and never uploaded.</p>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button class="btn btn-outline" value="cancel">Cancel</button>
+        <button id="confirmAdd" class="btn btn-primary" value="default"><span class="i" data-lucide="plus"></span>Add</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script>
+    // Icons init
+    function mountIcons(){ lucide.createIcons(); }
+
+    // ---- Utilities ----
+    const LS_KEYS = { apiKey: 'ptcg_api_key', collection: 'ptcg_collection_site_v1' };
+    const $ = sel => document.querySelector(sel);
+    const $$ = sel => Array.from(document.querySelectorAll(sel));
+    const fmt = n => (typeof n === 'number' && !Number.isNaN(n)) ? n.toLocaleString(undefined,{style:'currency',currency:'USD'}) : '—';
+
+    function buildQuery({name,setName,number}){
+      const parts=[]; if(name) parts.push(`name:"${name}"`); if(setName) parts.push(`set.name:"${setName}"`); if(number) parts.push(`number:"${number}"`); return parts.join(' ');
+    }
+    function pickCardPrice(card){
+      const prices = (card?.tcgplayer?.prices)||{};
+      const pref = ['holofoil','reverseHolofoil','1stEditionHolofoil','1stEditionNormal','unlimitedHolofoil','normal'];
+      for(const k of pref){ if(prices[k]){ const o=prices[k]; const v=o.market ?? o.mid ?? o.directLow ?? o.low ?? o.high ?? null; if(typeof v==='number') return v; }}
+      const first = Object.values(prices)[0]; const v = first ? (first.market ?? first.mid ?? first.low ?? null) : null; return (typeof v==='number')?v:null;
+    }
+
+    function saveCollection(items){ localStorage.setItem(LS_KEYS.collection, JSON.stringify(items)); renderCollection(); renderInsights(); }
+    function loadCollection(){ try{ return JSON.parse(localStorage.getItem(LS_KEYS.collection)||'[]'); }catch{ return []; } }
+
+    // localForage for photos
+    localforage.config({ name:'ptcg-tracker', storeName:'images' });
+    async function storeImage(file){ if(!file) return null; const id=`img_${Date.now()}_${Math.random().toString(36).slice(2,8)}`; await localforage.setItem(id, file); return id; }
+    async function getImageUrl(id){ if(!id) return null; const blob = await localforage.getItem(id); if(!blob) return null; return URL.createObjectURL(blob); }
+    async function deleteImage(id){ if(id) await localforage.removeItem(id); }
+
+    // ---- State ----
+    let collection = loadCollection();
+    $('#apiKey').value = localStorage.getItem(LS_KEYS.apiKey)||'';
+    $('#apiKey').addEventListener('input', e=> localStorage.setItem(LS_KEYS.apiKey, e.target.value));
+
+    // ---- Tabs ----
+    function showTab(key){
+      $('#panel-search').classList.toggle('hidden', key!=='search');
+      $('#panel-collection').classList.toggle('hidden', key!=='collection');
+      $('#panel-insights').classList.toggle('hidden', key!=='insights');
+      $('#tabSearch').classList.toggle('btn-primary', key==='search');
+      $('#tabCollection').classList.toggle('btn-primary', key==='collection');
+      $('#tabInsights').classList.toggle('btn-primary', key==='insights');
+      ['#tabSearch','#tabCollection','#tabInsights'].forEach(sel => $(sel).classList.toggle('btn-outline', sel!==`#tab${key[0].toUpperCase()+key.slice(1)}`));
+      mountIcons();
+    }
+    $('#tabSearch').onclick=()=>showTab('search');
+    $('#tabCollection').onclick=()=>showTab('collection');
+    $('#tabInsights').onclick=()=>showTab('insights');
+
+    // ---- Search ----
+    async function searchCards(){
+      $('#searchErr').textContent='';
+      $('#results').innerHTML='<div class="text-sm text-slate-500">Searching…</div>';
+      try{
+        const name = $('#qName').value.trim();
+        const setName = $('#qSet').value.trim();
+        const number = $('#qNumber').value.trim();
+        const q = buildQuery({name,setName,number});
+        const u = new URL('https://api.pokemontcg.io/v2/cards');
+        if(q) u.searchParams.set('q', q);
+        u.searchParams.set('orderBy','set.releaseDate');
+        u.searchParams.set('pageSize','50');
+        const headers = {}; const key = $('#apiKey').value.trim(); if(key) headers['X-Api-Key']=key;
+        const res = await fetch(u, { headers });
+        if(!res.ok) throw new Error('API error '+res.status);
+        const data = await res.json();
+        const cards = data?.data || [];
+        renderResults(cards);
+      }catch(e){ $('#results').innerHTML=''; $('#searchErr').textContent = e.message||'Search failed'; }
+      mountIcons();
+    }
+    $('#searchBtn').onclick=searchCards;
+
+    function renderResults(cards){
+      const grid = $('#results'); grid.innerHTML='';
+      if(!cards.length){ grid.innerHTML='<div class="text-sm text-slate-500">No results.</div>'; return; }
+      for(const card of cards){
+        const price = pickCardPrice(card);
+        const el = document.createElement('div');
+        el.className='card overflow-hidden';
+        el.innerHTML = `
+          <img src="${card.images?.small||card.images?.large}" alt="${card.name}" class="w-full bg-white object-contain"/>
+          <div class="p-4 space-y-2">
+            <div class="flex items-center justify-between">
+              <div>
+                <div class="font-semibold">${card.name}</div>
+                <div class="text-xs text-slate-500">${card.set?.name||''} • #${card.number||''}</div>
+              </div>
+              <div class="text-right text-sm">Est. ${fmt(price)}</div>
+            </div>
+            <button class="btn btn-primary w-full"><span class="i" data-lucide="plus"></span>Add to Collection</button>
+          </div>`;
+        el.querySelector('button').onclick=()=>openAddDialog(card);
+        grid.appendChild(el);
+      }
+      mountIcons();
+    }
+
+    // ---- Add dialog ----
+    const dlg = $('#addDialog');
+    let pendingCard = null; let pendingPhotoFile = null;
+    function openAddDialog(card){ pendingCard = card; pendingPhotoFile=null; $('#addQty').value=1; $('#addPrice').value=''; $('#addCond').value='Near Mint'; $('#addNotes').value=''; $('#photoPreview').classList.add('hidden'); $('#photoPlaceholder').classList.remove('hidden'); dlg.showModal(); }
+    $('#pickPhotoBtn').onclick = ()=> $('#pickPhoto').click();
+    $('#pickPhoto').addEventListener('change', e=>{ const f=e.target.files?.[0]; if(!f) return; pendingPhotoFile=f; const url=URL.createObjectURL(f); const img=$('#photoPreview'); img.src=url; img.classList.remove('hidden'); $('#photoPlaceholder').classList.add('hidden'); });
+    $('#confirmAdd').onclick = async (e)=>{
+      e.preventDefault(); e.stopPropagation();
+      if(!pendingCard) return;
+      let photoId=null; try{ if(pendingPhotoFile) photoId = await storeImage(pendingPhotoFile); }catch{}
+      const latestPrice = pickCardPrice(pendingCard) || 0;
+      const entry = {
+        id: pendingCard.id,
+        name: pendingCard.name,
+        number: pendingCard.number,
+        setName: pendingCard.set?.name||'',
+        imageUrl: pendingCard.images?.small || pendingCard.images?.large,
+        tcgplayerUrl: pendingCard.tcgplayer?.url || null,
+        quantity: Number($('#addQty').value||1),
+        purchasePrice: Number($('#addPrice').value||0),
+        condition: $('#addCond').value||'',
+        notes: $('#addNotes').value||'',
+        latestPrice,
+        lastRefresh: new Date().toISOString(),
+        addedAt: new Date().toISOString(),
+        priceHistory: latestPrice ? [{ t: Date.now(), p: latestPrice }] : [],
+        photoId: photoId
+      };
+      collection.push(entry); saveCollection(collection);
+      dlg.close(); showTab('collection');
+    };
+
+    // ---- Collection rendering ----
+    async function renderCollection(){
+      $('#colCount').textContent = `(${collection.length})`;
+      const wrap = $('#collectionList'); wrap.innerHTML='';
+      for(const it of collection){
+        const el = document.createElement('div');
+        el.className='card overflow-hidden';
+        const photoThumb = it.photoId ? '<div class="mt-2 text-xs text-slate-500">Loading photo…</div>' : '';
+        el.innerHTML = `
+          <div class="flex gap-4 p-4">
+            <img src="${it.imageUrl}" alt="${it.name}" class="h-28 w-20 object-contain bg-white rounded-md border"/>
+            <div class="flex-1 space-y-1">
+              <div class="font-semibold leading-tight">${it.name}</div>
+              <div class="text-xs text-slate-500">${it.setName} • #${it.number}</div>
+              <div class="text-sm">Qty: ${it.quantity}</div>
+              <div class="text-sm">Paid: ${fmt(it.purchasePrice)}</div>
+              <div class="text-sm">Market: ${fmt(it.latestPrice)}</div>
+              <div class="text-xs text-slate-500">Last update: ${new Date(it.lastRefresh||it.addedAt).toLocaleString()}</div>
+              <div class="pt-2 flex gap-2">
+                <a ${it.tcgplayerUrl?`href="${it.tcgplayerUrl}" target="_blank" rel="noopener"`:''} class="btn btn-outline"><span class="i" data-lucide="link"></span>TCGplayer</a>
+                <button class="btn btn-outline remove"><span class="i" data-lucide="trash-2"></span>Remove</button>
+              </div>
+              <div class="photoHere">${photoThumb}</div>
+            </div>
+          </div>`;
+        el.querySelector('.remove').onclick = async ()=>{
+          const idx = collection.findIndex(c=>c.id===it.id);
+          if(idx>-1){ const [removed]=collection.splice(idx,1); saveCollection(collection); if(removed.photoId) await deleteImage(removed.photoId); }
+        };
+        wrap.appendChild(el);
+        // resolve photo
+        if(it.photoId){ const url = await getImageUrl(it.photoId); const box = el.querySelector('.photoHere'); box.innerHTML = url ? `<img src="${url}" alt="photo" class="h-24 w-18 object-cover rounded-xl border"/>` : '<div class="text-xs text-slate-500">Photo missing</div>'; }
+      }
+      mountIcons();
+    }
+
+    // ---- Price refresh ----
+    $('#refreshBtn').onclick = refreshPrices;
+    async function refreshPrices(){
+      $('#refreshBtn').disabled = true; $('#refreshBtn').textContent = 'Refreshing…';
+      const key = $('#apiKey').value.trim(); const headers = {}; if(key) headers['X-Api-Key']=key;
+      for(let i=0;i<collection.length;i++){
+        const it = collection[i];
+        try{
+          const res = await fetch(`https://api.pokemontcg.io/v2/cards/${it.id}`, { headers });
+          if(res.ok){
+            const json = await res.json(); const card = json?.data; const p = pickCardPrice(card);
+            if(typeof p==='number'){
+              it.latestPrice = p; it.lastRefresh = new Date().toISOString(); (it.priceHistory||(it.priceHistory=[])).push({ t: Date.now(), p });
+            }
+          }
+        }catch{}
+      }
+      saveCollection(collection);
+      $('#refreshBtn').disabled = false; $('#refreshBtn').innerHTML = '<span class="i" data-lucide="refresh-cw"></span>Refresh';
+      mountIcons();
+    }
+
+    // ---- Insights ----
+    let setsChart;
+    function renderInsights(){
+      const totalQty = collection.reduce((a,c)=>a+Number(c.quantity||0),0);
+      const totalCost = collection.reduce((a,c)=>a+Number(c.purchasePrice||0)*Number(c.quantity||0),0);
+      const estValue = collection.reduce((a,c)=>a+Number(c.latestPrice||0)*Number(c.quantity||0),0);
+      $('#statQty').textContent = totalQty;
+      $('#statCost').textContent = fmt(totalCost);
+      $('#statValue').textContent = fmt(estValue);
+      const bySet = {};
+      for(const c of collection){ const k=c.setName||'Unknown'; if(!bySet[k]) bySet[k]={value:0}; bySet[k].value += Number(c.latestPrice||0)*Number(c.quantity||0); }
+      const labels = Object.keys(bySet);
+      const data = labels.map(k=>bySet[k].value);
+      const ctx = document.getElementById('setsChart').getContext('2d');
+      if(setsChart) setsChart.destroy();
+      setsChart = new Chart(ctx, { type:'bar', data:{ labels, datasets:[{ label:'Value', data }] }, options:{ responsive:true, plugins:{ legend:{ display:false } } } });
+    }
+
+    // Initial render
+    renderCollection(); renderInsights(); showTab('search'); mountIcons();
+  </script>
+</body>
+</html>
